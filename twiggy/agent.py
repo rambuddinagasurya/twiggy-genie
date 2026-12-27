@@ -2,6 +2,7 @@
 The "wait for yes" rule is enforced here, not left to the model."""
 import asyncio
 import json
+import logging
 import os
 import re
 
@@ -36,21 +37,40 @@ def gate(args, session, message):
     return None
 
 
-async def llm(messages, tools):
+def candidates(base):
+    """The configured model first, then fallbacks for when the provider is overloaded."""
+    models = [os.environ.get("LLM_MODEL", "openai/gpt-oss-120b")]
+    default = ("gemini-3.5-flash-lite,gemini-3.8-flash,gemini-3.6-flash"
+               if "generativelanguage.googleapis.com" in base else "")
+    models += os.environ.get("LLM_FALLBACK_MODELS", default).split(",")
+    return list(dict.fromkeys(m.strip() for m in models if m.strip()))
+
+
+async def llm(messages, tools, transport=None):
     base = os.environ.get("LLM_BASE_URL", "https://api.groq.com/openai/v1")
-    async with httpx.AsyncClient(timeout=60) as client:
-        r = await client.post(f"{base}/chat/completions",
-                              headers={"Authorization": f"Bearer {os.environ['LLM_API_KEY']}"},
-                              json={"model": os.environ.get("LLM_MODEL", "openai/gpt-oss-120b"),
-                                    "messages": messages, "tools": tools, "temperature": 0})
-        for _ in range(5):
-            if r.status_code != 429:
-                break
-            await asyncio.sleep(min(float(r.headers.get("retry-after", 5)), 30))
-            r = await client.post(r.request.url, headers=r.request.headers, content=r.request.content)
-        r.raise_for_status()
-        body = r.json()
-        return {**body["choices"][0]["message"], "usage": body.get("usage") or {}}
+    models = candidates(base)
+    failure = None
+    async with httpx.AsyncClient(timeout=25, transport=transport) as client:
+        for attempt in range(3):
+            for model in models:
+                try:
+                    r = await client.post(f"{base}/chat/completions",
+                                          headers={"Authorization": f"Bearer {os.environ['LLM_API_KEY']}"},
+                                          json={"model": model, "messages": messages,
+                                                "tools": tools, "temperature": 0})
+                    r.raise_for_status()
+                    body = r.json()
+                    return {**body["choices"][0]["message"], "usage": body.get("usage") or {}}
+                except httpx.HTTPStatusError as e:
+                    code = e.response.status_code
+                    if code not in (404, 408, 429) and code < 500:
+                        raise          # a bad key or bad request will not fix itself
+                    failure = e
+                except httpx.TransportError as e:
+                    failure = e
+                logging.warning("model %s failed: %r", model, failure)
+            await asyncio.sleep(2 * (attempt + 1))
+    raise failure
 
 
 async def chat(message, session, token, url, model=llm):
