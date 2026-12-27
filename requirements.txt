@@ -1,0 +1,5 @@
+fastapi
+uvicorn[standard]
+mcp>=1.10,<2
+httpx
+pytest

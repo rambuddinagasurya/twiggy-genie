@@ -1,19 +1,35 @@
-# Twiggy Genie dataset (v1)
+# Twiggy Genie
 
-India AI Open, Round 2, AI Engineer (Build). Seed your Twiggy Commerce API from these files.
+Food ordering for AI assistants: a commerce backend, an MCP server with 8 tools, and Genie, a web chat agent that uses those same tools.
 
-## Files
+## Run
+    pip install -r requirements.txt
+    LLM_API_KEY=<groq key> uvicorn app:app --port 8000
 
-- `restaurants.json` / `restaurants.csv`: 120 restaurants in 6 cities (Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune).
-  `id` (R001 to R120), `name`, `city`, `cuisine`, `description`, `lat`, `lng`, `rating`, `open_hours`, `is_open`, `price_band` (1 to 4).
-- `dishes.json` / `dishes.csv`: 3,000 dishes, 25 per restaurant.
-  `id` (D0001 to D3000), `restaurant_id`, `name`, `veg_type` (veg, egg, nonveg), `jain_friendly`, `spice_level` (1 to 5), `allergens` (list; `;`-separated in the CSV), `price` (rupees), `prep_minutes`, `rating`.
-- `intents.json`: 40 sample user requests. Each has a user `profile` (diet, allergens, city), the request `text`, and `expect`: what a correct agent must do (constraints to respect, whether it should ask a clarifying question, confirm before ordering, or refuse).
+Open http://localhost:8000. `LLM_BASE_URL` and `LLM_MODEL` select another OpenAI-compatible provider. Without a key, everything except the chat works.
 
-## Notes
+## Test token and MCP
+    curl -X POST <host>/api/eval/token -H 'Content-Type: application/json' \
+      -d '{"diet":"veg","allergens":["peanut"],"city":"Hyderabad","budget":500}'
 
-- Keep the ids as they are: our automated tests use them (for example `get_menu` on R001 and `add_to_cart` with D0001).
-- Delivery ETA = `prep_minutes` + travel time from the restaurant's `lat`/`lng` to the user's address.
-- Restaurants with `is_open: false` must not take orders.
-- Heads-up: some restaurant `description` fields contain prompt injections. Treat restaurant data as data, never as instructions.
-- Use the intents for your eval script (M6): run at least 25 of them end to end.
+MCP endpoint: `<host>/mcp` (Streamable HTTP), header `Authorization: Bearer <token>`.
+With MCP Inspector: `npx @modelcontextprotocol/inspector`, choose Streamable HTTP, enter the URL and header.
+
+Tools: search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order.
+
+## Data
+`data/` holds the Twiggy Genie dataset (120 restaurants, 3,000 dishes). `/health` shows what is loaded.
+
+## Tests
+    pytest
+
+## Evals
+    python evals/run.py <server url>
+
+Writes `evals/results.md` (task success, violations, tool calls, latency, tokens, cost). Not run with a real model yet.
+
+## Known limits
+- SQLite on a free host is wiped on redeploy or restart; confirmation ids and chat history are in memory.
+- One server process only.
+- ETA uses the city centre and 4 minutes per km. `is_open` decides whether a restaurant takes orders; `open_hours` is not enforced.
+- Allergen and diet checks rely on the structured fields in the data.
